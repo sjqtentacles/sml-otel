@@ -16,15 +16,28 @@ val root : Otel.span = Otel.newTrace "http.request"
 val ctx : Otel.context = SOME root
 val child : Otel.span = Otel.childSpan ctx "db.query"
 
-(* Inject trace context into HTTP headers *)
-val headers : (string * string) list = Otel.inject ctx
-(* [("traceparent", "00-<traceId>-<spanId>-01"), ...] *)
+(* Enrich a span (immutable updates) *)
+val s = Otel.setKind Otel.Client child
+val s = Otel.setAttr "db.system" "postgres" s
+val s = Otel.addEvent {name = "row.fetched", attrs = [("rows","42")]} s
+val s = Otel.setStatus Otel.Ok s
+val s = Otel.endSpan 1500 (Otel.startSpan 1000 s)
+val d = Otel.durationNanos s                  (* 500 *)
 
-(* Extract from incoming headers *)
+(* Inject W3C trace context into HTTP headers *)
+val headers : (string * string) list = Otel.inject ctx
+(* [("traceparent", "00-<32 hex>-<16 hex>-01")] *)
+
+(* Extract from incoming headers (tolerant of the legacy 2-field form) *)
 val ctx' : Otel.context = Otel.extract headers
 
-(* Reconstruct span hierarchy from a flat list *)
-val tree : Otel.span list = Otel.spanTree [root, child]
+(* Reconstruct the span hierarchy as a real tree *)
+val forest : Otel.node list = Otel.spanForest [root, child]
+val roots  : Otel.span list = Otel.spanTree   [root, child]
+
+(* Serialize to JSON (OTLP-ish, deterministic field order) *)
+val json : string = Otel.toJson s
+val all  : string = Otel.spansToJson [root, child]
 ```
 
 ## Types
@@ -32,19 +45,28 @@ val tree : Otel.span list = Otel.spanTree [root, child]
 ```sml
 type spanId  = string   (* 16-hex-char span identifier *)
 type traceId = string   (* 32-hex-char trace identifier *)
-type span    = { traceId : traceId, spanId : spanId,
-                 parentSpan : spanId option, name : string }
+datatype status = Unset | Ok | Error of string
+datatype kind   = Internal | Server | Client | Producer | Consumer
+type attr  = string * string
+type event = { name : string, attrs : attr list }
+type span  = { traceId : traceId, spanId : spanId, parentSpan : spanId option,
+               name : string, kind : kind, startNanos : int, endNanos : int,
+               attrs : attr list, events : event list, status : status,
+               sampled : bool }
 type context = span option
+datatype node = Node of span * node list
 ```
 
 ## Known limitations
 
-- **In-memory only**: spans are plain records — there is no export to OTLP,
-  Jaeger, Zipkin, or any telemetry backend.
-- `newTrace` generates span/trace IDs deterministically from an internal counter
-  (not cryptographically random); do not use in production distributed systems.
-- Baggage and span attributes/events are not modelled.
-- W3C `tracestate` header is ignored during `inject`/`extract`.
+- **In-memory only**: spans are plain records; `toJson`/`spansToJson` produce a
+  deterministic, OTLP-like JSON string but there is no network exporter.
+- `newTrace`/`childSpan` generate span/trace IDs deterministically from an
+  internal counter (not cryptographically random); do not use as-is for
+  production distributed systems.
+- Timestamps are caller-supplied integer nanoseconds (`startSpan`/`endSpan`);
+  the library does not read a clock.
+- W3C `tracestate` and baggage headers are not modelled (only `traceparent`).
 
 ## Installing with smlpkg
 
@@ -75,7 +97,7 @@ sml.pkg
 Makefile
 lib/github.com/sjqtentacles/sml-otel/
   otel.sig     OTEL signature
-  otel.sml     span creation, inject/extract, spanTree
+  otel.sml     span creation/enrichment, W3C inject/extract, forest, JSON export
   otel.mlb
 test/
   test.sml     span, propagation, and tree tests
