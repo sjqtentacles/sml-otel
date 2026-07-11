@@ -40,6 +40,38 @@ val json : string = Otel.toJson s
 val all  : string = Otel.spansToJson [root, child]
 ```
 
+## Example
+
+`make example` builds and runs [`examples/demo.sml`](examples/demo.sml), which
+traces an HTTP request with a nested DB-query span, propagates it through a
+W3C `traceparent` header, and renders the span forest and JSON export (output
+is byte-identical under MLton and Poly/ML):
+
+```
+=== sml-otel demo ===
+
+Span identity:
+  trace id      = 00000000000000000000000000000001
+  root span id  = 0000000000000002
+  child span id = 0000000000000003
+  child parent  = 0000000000000002
+
+Durations:
+  root  = 2000000ns
+  child = 300000ns
+
+W3C traceparent propagation:
+  traceparent: 00-00000000000000000000000000000001-0000000000000003-01
+  round-trips spanId = true
+
+Span forest:
+  - http.request (0000000000000002)
+    - db.query (0000000000000003)
+
+JSON export (all spans):
+  [{"traceId":"00000000000000000000000000000001","spanId":"0000000000000002","parentSpanId":null,"name":"http.request","kind":"SERVER","startNanos":1000000000,"endNanos":1002000000,"attributes":[{"key":"http.method","value":"GET"},{"key":"http.route","value":"/users/:id"}],"events":[],"status":{"code":"ERROR","message":"downstream timeout"},"sampled":true},{"traceId":"00000000000000000000000000000001","spanId":"0000000000000003","parentSpanId":"0000000000000002","name":"db.query","kind":"CLIENT","startNanos":1000500000,"endNanos":1000800000,"attributes":[{"key":"db.statement","value":"SELECT * FROM users WHERE id = ?"}],"events":[{"name":"retry","attributes":[{"key":"attempt","value":"1"}]}],"status":{"code":"OK"},"sampled":true}]
+```
+
 ## Types
 
 ```sml
