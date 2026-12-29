@@ -97,22 +97,58 @@ struct
       kind = Internal, startNanos = 0, endNanos = 0, attrs = [], events = [],
       status = Unset, sampled = sampled }
 
+  (* exactly n lowercase hex digits *)
+  fun isHex n s =
+    String.size s = n andalso
+    CharVector.all (fn c => Char.isDigit c orelse (c >= #"a" andalso c <= #"f")) s
+
+  fun isId n s = isHex n s andalso CharVector.exists (fn c => c <> #"0") s
+
+  (* bit 0 of the flags byte: the low bit of its last hex digit *)
+  fun sampledFlag flags =
+    CharVector.exists (fn c => c = String.sub (flags, 1)) "13579bdf"
+
+  fun isAlnum s = s <> "" andalso
+    CharVector.all (fn c => Char.isAscii c andalso Char.isAlphaNum c) s
+
+  fun parseTraceparent v =
+    case String.fields (fn c => c = #"-") v of
+        ver :: t :: s :: flags :: more =>
+          if isHex 2 ver andalso ver <> "ff"
+             andalso (ver <> "00" orelse List.null more)
+             andalso isId 32 t andalso isId 16 s andalso isHex 2 flags
+          then SOME (spanFromIds (t, s, sampledFlag flags))
+          else NONE
+      | [t, s] =>  (* legacy 2-field form *)
+          if isAlnum t andalso isAlnum s then SOME (spanFromIds (t, s, true)) else NONE
+      | _ => NONE
+
+  fun trimOws s =
+    let fun ows c = c = #" " orelse c = #"\t"
+    in Substring.string (Substring.dropr ows (Substring.dropl ows (Substring.full s))) end
+
   fun extract [] = NONE
-    | extract (("traceparent", v) :: _) =
-        (case String.fields (fn c => c = #"-") v of
-             [_, t, s, flags] => SOME (spanFromIds (t, s, flags <> "00"))
-           | [t, s] => SOME (spanFromIds (t, s, true))  (* legacy 2-field form *)
-           | _ => NONE)
-    | extract (_ :: rest) = extract rest
+    | extract ((k, v) :: rest) =
+        if String.map Char.toLower k = "traceparent"
+        then parseTraceparent (trimOws v)
+        else extract rest
 
   (* ---- tree / forest ---- *)
   fun spanForest spans =
     let
-      fun childrenOf (sid : spanId) =
-        List.filter (fn (s : span) => #parentSpan s = SOME sid) spans
-      fun build (s : span) = Node (s, List.map build (childrenOf (#spanId s)))
-      val roots = List.filter (fn (s : span) => #parentSpan s = NONE) spans
-    in List.map build roots end
+      fun childrenOf (p : span) =
+        List.filter (fn (s : span) => #parentSpan s = SOME (#spanId p)
+                                      andalso #traceId s = #traceId p) spans
+      (* path: ids above s. Children share its trace, so span ids suffice. *)
+      fun build path (s : span) =
+        if List.exists (fn i => i = #spanId s) path then Node (s, [])
+        else Node (s, List.map (build (#spanId s :: path)) (childrenOf s))
+      fun isRoot (s : span) =
+        case #parentSpan s of
+            NONE => true
+          | SOME pid => not (List.exists (fn (p : span) =>
+              #spanId p = pid andalso #traceId p = #traceId s) spans)
+    in List.map (build []) (List.filter isRoot spans) end
 
   fun spanTree spans = List.filter (fn (s : span) => #parentSpan s = NONE) spans
 
@@ -126,10 +162,13 @@ struct
           | #"\n" => "\\n"
           | #"\t" => "\\t"
           | #"\r" => "\\r"
-          | _ => String.str c
+          | #"\b" => "\\b"
+          | #"\f" => "\\f"
+          | _ => if c < #" " then "\\u" ^ hex 4 (Char.ord c) else String.str c
     in String.concat (List.map esc (String.explode s)) end
 
   fun jstr s = "\"" ^ jsonEscape s ^ "\""
+  fun jint n = String.map (fn #"~" => #"-" | c => c) (Int.toString n)
   fun jfield (k, v) = jstr k ^ ":" ^ v
 
   fun kindStr Internal = "INTERNAL"
@@ -164,8 +203,8 @@ struct
         jfield ("parentSpanId", parentJson (#parentSpan s)),
         jfield ("name", jstr (#name s)),
         jfield ("kind", jstr (kindStr (#kind s))),
-        jfield ("startNanos", Int.toString (#startNanos s)),
-        jfield ("endNanos", Int.toString (#endNanos s)),
+        jfield ("startNanos", jint (#startNanos s)),
+        jfield ("endNanos", jint (#endNanos s)),
         jfield ("attributes", attrsJson (#attrs s)),
         jfield ("events", eventsJson (#events s)),
         jfield ("status", statusJson (#status s)),

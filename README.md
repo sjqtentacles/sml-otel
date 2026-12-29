@@ -28,10 +28,12 @@ val d = Otel.durationNanos s                  (* 500 *)
 val headers : (string * string) list = Otel.inject ctx
 (* [("traceparent", "00-<32 hex>-<16 hex>-01")] *)
 
-(* Extract from incoming headers (tolerant of the legacy 2-field form) *)
+(* Extract from incoming headers: NONE unless the value is a valid W3C
+   traceparent (the legacy 2-field form is also read) *)
 val ctx' : Otel.context = Otel.extract headers
 
-(* Reconstruct the span hierarchy as a real tree *)
+(* Reconstruct the span hierarchy as a real tree; a span whose parent is not in
+   the list (a remote parent) starts its own tree *)
 val forest : Otel.node list = Otel.spanForest [root, child]
 val roots  : Otel.span list = Otel.spanTree   [root, child]
 
