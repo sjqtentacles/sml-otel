@@ -12,7 +12,8 @@ struct
   type event = { name : string, attrs : attr list }
 
   type span = { traceId : traceId, spanId : spanId, parentSpan : spanId option,
-                name : string, kind : kind, startNanos : int, endNanos : int,
+                name : string, kind : kind, startNanos : IntInf.int,
+                endNanos : IntInf.int option,
                 attrs : attr list, events : event list, status : status,
                 sampled : bool }
   type context = span option
@@ -43,12 +44,12 @@ struct
 
   fun newTrace name =
     { traceId = newTraceId (), spanId = newSpanId (), parentSpan = NONE,
-      name = name, kind = Internal, startNanos = 0, endNanos = 0,
+      name = name, kind = Internal, startNanos = 0 : IntInf.int, endNanos = NONE,
       attrs = [], events = [], status = Unset, sampled = true }
 
   fun childSpan (SOME (p : span)) name =
         { traceId = #traceId p, spanId = newSpanId (), parentSpan = SOME (#spanId p),
-          name = name, kind = Internal, startNanos = 0, endNanos = 0,
+          name = name, kind = Internal, startNanos = 0 : IntInf.int, endNanos = NONE,
           attrs = [], events = [], status = Unset, sampled = #sampled p }
     | childSpan NONE name = newTrace name
 
@@ -79,10 +80,11 @@ struct
                  attrs = #attrs s, events = #events s, status = #status s }
 
   fun endSpan t (s : span) =
-    withSpan s { kind = #kind s, startNanos = #startNanos s, endNanos = t,
+    withSpan s { kind = #kind s, startNanos = #startNanos s, endNanos = SOME t,
                  attrs = #attrs s, events = #events s, status = #status s }
 
-  fun durationNanos (s : span) = #endNanos s - #startNanos s
+  fun durationNanos (s : span) =
+    Option.map (fn t => t - #startNanos s) (#endNanos s)
 
   (* ---- W3C traceparent propagation ---- *)
   fun traceparentValue (s : span) =
@@ -94,7 +96,7 @@ struct
   (* span reconstructed from propagation; non-id fields defaulted *)
   fun spanFromIds (t, sid, sampled) =
     { traceId = t, spanId = sid, parentSpan = NONE, name = "",
-      kind = Internal, startNanos = 0, endNanos = 0, attrs = [], events = [],
+      kind = Internal, startNanos = 0 : IntInf.int, endNanos = NONE, attrs = [], events = [],
       status = Unset, sampled = sampled }
 
   (* exactly n lowercase hex digits *)
@@ -168,7 +170,7 @@ struct
     in String.concat (List.map esc (String.explode s)) end
 
   fun jstr s = "\"" ^ jsonEscape s ^ "\""
-  fun jint n = String.map (fn #"~" => #"-" | c => c) (Int.toString n)
+  fun jint n = String.map (fn #"~" => #"-" | c => c) (IntInf.toString n)
   fun jfield (k, v) = jstr k ^ ":" ^ v
 
   fun kindStr Internal = "INTERNAL"
@@ -204,7 +206,7 @@ struct
         jfield ("name", jstr (#name s)),
         jfield ("kind", jstr (kindStr (#kind s))),
         jfield ("startNanos", jint (#startNanos s)),
-        jfield ("endNanos", jint (#endNanos s)),
+        jfield ("endNanos", case #endNanos s of SOME t => jint t | NONE => "null"),
         jfield ("attributes", attrsJson (#attrs s)),
         jfield ("events", eventsJson (#events s)),
         jfield ("status", statusJson (#status s)),

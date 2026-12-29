@@ -30,8 +30,12 @@ val () = print ("  child span id = " ^ O.spanSpanId child ^ "\n")
 val () = print ("  child parent  = " ^ (case O.spanParent child of SOME p => p | NONE => "(none)") ^ "\n")
 
 val () = print "\nDurations:\n"
-val () = print ("  root  = " ^ Int.toString (O.durationNanos root) ^ "ns\n")
-val () = print ("  child = " ^ Int.toString (O.durationNanos child) ^ "ns\n")
+fun showDuration s =
+  case O.durationNanos s of
+      SOME d => IntInf.toString d ^ "ns"
+    | NONE => "(not ended)"
+val () = print ("  root  = " ^ showDuration root ^ "\n")
+val () = print ("  child = " ^ showDuration child ^ "\n")
 
 val () = print "\nW3C traceparent propagation:\n"
 val headers = O.inject (SOME child)

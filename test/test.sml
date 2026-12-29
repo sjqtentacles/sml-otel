@@ -15,7 +15,18 @@ struct
 
     val () = section "timing"
     val s1 = O.endSpan 500 (O.startSpan 100 root)
-    val () = checkInt "duration" (400, O.durationNanos s1)
+    val () = check "duration" (O.durationNanos s1 = SOME 400)
+    val () = check "duration of a span not ended"
+      (O.durationNanos (O.startSpan 1000 root) = NONE)
+    val () = check "an end time of 0 is a time"
+      (O.durationNanos (O.endSpan 0 (O.startSpan ~7 root)) = SOME 7)
+    val () = check "new spans are not ended"
+      (List.all (fn SOME (s : O.span) => #endNanos s = NONE | NONE => false)
+         [SOME root, SOME child, O.extract (O.inject (SOME root))])
+    val () = check "duration above 2^31"
+      (O.durationNanos (O.endSpan 2000000000 (O.startSpan ~2000000000 root)) = SOME 4000000000)
+    val epoch = O.endSpan 1700000003000000001 (O.startSpan 1700000000000000000 root)
+    val () = check "epoch nanoseconds" (O.durationNanos epoch = SOME 3000000001)
 
     val () = section "attributes / events / status / kind"
     val s2 = O.setAttr "http.method" "GET" root
@@ -85,7 +96,7 @@ struct
 
     fun mk (t, i, p) : O.span =
       { traceId = t, spanId = i, parentSpan = p, name = "", kind = O.Internal,
-        startNanos = 0, endNanos = 0, attrs = [], events = [], status = O.Unset,
+        startNanos = 0, endNanos = NONE, attrs = [], events = [], status = O.Unset,
         sampled = true }
     fun showNode (O.Node (s, kids)) = O.spanSpanId s ^ "(" ^ String.concat (List.map showNode kids) ^ ")"
     fun forestOf spans = String.concat (List.map showNode (O.spanForest spans))
@@ -117,6 +128,10 @@ struct
        O.setAttr "k" "\000\001\b\t\n\v\f\r\031 " root)
     val () = hasJson "negative timestamps use a minus sign"
       ("\"startNanos\":-5,\"endNanos\":-1,", O.endSpan ~1 (O.startSpan ~5 root))
+    val () = hasJson "epoch timestamps"
+      ("\"startNanos\":1700000000000000000,\"endNanos\":1700000003000000001,", epoch)
+    val () = hasJson "null end time for a span not ended"
+      ("\"startNanos\":5,\"endNanos\":null,", O.startSpan 5 root)
     val () = check "spansToJson is array" (String.isPrefix "[" (O.spansToJson [root, child]))
   in Harness.run () end
 end
