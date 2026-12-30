@@ -11,8 +11,11 @@ sig
   type attr = string * string
   type event = { name : string, attrs : attr list }
 
+  (* `endNanos` is NONE until `endSpan`. Times are IntInf because nanoseconds
+     since the Unix epoch do not fit a 32-bit int. *)
   type span = { traceId : traceId, spanId : spanId, parentSpan : spanId option,
-                name : string, kind : kind, startNanos : int, endNanos : int,
+                name : string, kind : kind, startNanos : IntInf.int,
+                endNanos : IntInf.int option,
                 attrs : attr list, events : event list, status : status,
                 sampled : bool }
   type context = span option
@@ -26,9 +29,11 @@ sig
   val addEvent  : event -> span -> span
   val setStatus : status -> span -> span
   val setKind   : kind -> span -> span
-  val startSpan : int -> span -> span
-  val endSpan   : int -> span -> span
-  val durationNanos : span -> int
+  val startSpan : IntInf.int -> span -> span
+  val endSpan   : IntInf.int -> span -> span
+
+  (* endNanos - startNanos, or NONE for a span that has not been ended. *)
+  val durationNanos : span -> IntInf.int option
 
   val inject  : context -> attr list
 
@@ -51,6 +56,7 @@ sig
   val spanSpanId  : span -> spanId
   val spanParent  : span -> spanId option
 
+  (* `endNanos` is null for a span that has not been ended. *)
   val toJson      : span -> string
   val spansToJson : span list -> string
 end

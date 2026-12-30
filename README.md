@@ -22,7 +22,7 @@ val s = Otel.setAttr "db.system" "postgres" s
 val s = Otel.addEvent {name = "row.fetched", attrs = [("rows","42")]} s
 val s = Otel.setStatus Otel.Ok s
 val s = Otel.endSpan 1500 (Otel.startSpan 1000 s)
-val d = Otel.durationNanos s                  (* 500 *)
+val d = Otel.durationNanos s                  (* SOME 500; NONE if not ended *)
 
 (* Inject W3C trace context into HTTP headers *)
 val headers : (string * string) list = Otel.inject ctx
@@ -84,7 +84,8 @@ datatype kind   = Internal | Server | Client | Producer | Consumer
 type attr  = string * string
 type event = { name : string, attrs : attr list }
 type span  = { traceId : traceId, spanId : spanId, parentSpan : spanId option,
-               name : string, kind : kind, startNanos : int, endNanos : int,
+               name : string, kind : kind, startNanos : IntInf.int,
+               endNanos : IntInf.int option,   (* NONE until endSpan *)
                attrs : attr list, events : event list, status : status,
                sampled : bool }
 type context = span option
@@ -98,7 +99,7 @@ datatype node = Node of span * node list
 - `newTrace`/`childSpan` generate span/trace IDs deterministically from an
   internal counter (not cryptographically random); do not use as-is for
   production distributed systems.
-- Timestamps are caller-supplied integer nanoseconds (`startSpan`/`endSpan`);
+- Timestamps are caller-supplied `IntInf.int` nanoseconds (`startSpan`/`endSpan`);
   the library does not read a clock.
 - W3C `tracestate` and baggage headers are not modelled (only `traceparent`).
 
